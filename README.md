@@ -148,6 +148,44 @@ Your bot should come online within 3-5 minutes (image build + Chrome download).
 - Check logs: `railway service logs`
 - Cron jobs will fire at the configured times (see `entrypoint.sh`)
 
+## Maintenance mode (run `hermes sessions optimize-storage`)
+
+`state.db` grows with every session and its search index is large. Shrinking it
+(`hermes sessions optimize-storage`, `hermes sessions optimize`) rewrites the
+SQLite file, so Hermes refuses to run while the gateway, dashboard or cron holds
+it open. Normally the container starts the gateway, so there is never a moment
+when nothing holds the DB. `HERMES_MAINTENANCE` boots the same image and volume
+**without** the gateway, so you can get a shell and run it.
+
+```bash
+# 1. Check headroom first: the rewrite needs temporary space roughly the size of state.db
+railway ssh -- df -h /opt/data        # or check the volume in the dashboard
+
+# 2. Boot in maintenance mode (Telegram bot, cron and dashboard are OFF from here)
+railway variable set HERMES_MAINTENANCE=1
+railway up -d                          # or: railway service restart
+
+# 3. Confirm nothing is holding the DB, then run the maintenance
+railway ssh
+  $ ps aux | grep -E "hermes|gateway"   # no gateway / dashboard process
+  $ hermes sessions optimize-storage --yes
+  $ hermes sessions stats               # DB size afterwards
+
+# 4. Back to normal: unset the variable and redeploy (the persisted run intent is untouched)
+railway variable delete HERMES_MAINTENANCE
+railway up -d
+```
+
+What it does and does not change:
+
+- `scripts/start.sh` is the container CMD. Without the variable it is exactly the
+  old `hermes gateway run`; with it, it keeps the container alive with `sleep infinity`.
+- The boot hook marks the `gateway-default` s6 slot `down` and unsets `HERMES_DASHBOARD`
+  for that boot, because the base image would otherwise autostart the gateway from the
+  `running` intent stored on the volume even with a different CMD.
+- Nothing on the volume is rewritten: the next normal boot starts the gateway as before.
+- The bot is offline for the whole window. Keep it short, and do not leave the variable set.
+
 ## File structure
 
 ```

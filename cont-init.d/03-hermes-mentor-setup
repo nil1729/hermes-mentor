@@ -251,3 +251,35 @@ if [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
   fi
 fi
 
+# --- Optional: MAINTENANCE MODE (HERMES_MAINTENANCE=1) ---
+# Boots the container WITHOUT the gateway, dashboard or cron so state.db can be
+# rewritten offline: `hermes sessions optimize-storage --yes` refuses while any
+# process holds the DB. Everything below only affects THIS boot: the persisted
+# run intent (gateway_state.json = running) is left alone, so unsetting the
+# variable and redeploying restores the normal gateway with no manual step.
+#
+# Two things start the gateway on a normal boot and both must be held off:
+#   1. 02-reconcile-profiles autostarts the gateway-default slot from the
+#      persisted intent  -> mark the slot `down` (s6-supervise skips it).
+#   2. the CMD (`hermes gateway run`) starts that slot itself -> scripts/start.sh
+#      execs `sleep infinity` instead when HERMES_MAINTENANCE is set.
+# The dashboard also opens state.db; its run script only starts when
+# HERMES_DASHBOARD is truthy, so drop it from the s6 container environment
+# that the supervised services read via with-contenv.
+# (s6-rc starts services only after cont-init.d finishes, so none are up yet.)
+case "${HERMES_MAINTENANCE:-}" in
+  1|true|TRUE|True|yes|YES|Yes)
+    GATEWAY_SLOT=/run/hermes-service/gateway-default
+    if [ -d "$GATEWAY_SLOT" ]; then
+      touch "$GATEWAY_SLOT/down"
+      chown hermes:hermes "$GATEWAY_SLOT/down" 2>/dev/null || true
+      echo "[hermes-mentor] MAINTENANCE MODE: gateway slot held down (not started this boot)."
+    else
+      echo "[hermes-mentor] Warning: MAINTENANCE MODE but $GATEWAY_SLOT is missing; cannot hold the gateway down. Check 02-reconcile-profiles output."
+    fi
+    rm -f /run/s6/container_environment/HERMES_DASHBOARD
+    echo "[hermes-mentor] MAINTENANCE MODE: dashboard disabled for this boot."
+    echo "[hermes-mentor] Run your maintenance in a shell, then unset HERMES_MAINTENANCE and redeploy to restore the gateway."
+    ;;
+esac
+
