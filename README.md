@@ -194,6 +194,7 @@ hermes-mentor/
 ├── entrypoint.sh           # Creates cron jobs on first boot, starts gateway
 ├── config.yaml.example     # Template: model, provider, personality
 ├── SOUL.md.example         # Template: agent identity and mentorship style
+├── soul/                   # Rules added to the end of SOUL.md on every boot (plain-words.md)
 ├── MEMORY.md.example       # Template: persistent context seed
 ├── .env.example            # Template: credentials
 ├── docker-compose.yml      # Local testing
@@ -233,6 +234,8 @@ railway up -d
 Edit `SOUL.md` and redeploy. The entrypoint always copies the latest `SOUL.md` from the image into the volume on startup.
 
 `MEMORY.md` is different — it's only copied on first boot. After that, the agent updates it itself. To reset memory, delete the volume.
+
+Files in `soul/*.md` are added to the end of `SOUL.md` on every boot. This is how a rule ships through git even though `SOUL.md` is gitignored. `soul/plain-words.md` makes the agent use plain words and explain each technical term in a few words. It wins over any older line in `SOUL.md` that conflicts with it. Set `HERMES_PLAIN_WORDS=0` to turn it off.
 
 ### Using a different model
 

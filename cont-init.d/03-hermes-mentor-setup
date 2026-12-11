@@ -12,6 +12,18 @@ GITCONFIG="$HERMES_HOME/.gitconfig"
 # overwrite from the image, unlike the official seed_one (first-boot only).
 cp /opt/hermes-mentor/config.yaml "$HERMES_HOME/config.yaml"
 cp /opt/hermes-mentor/SOUL.md "$HERMES_HOME/SOUL.md"
+# Persona fragments (soul/*.md in the repo) are appended to the copied SOUL.md,
+# so a rule can ship through a PR even though SOUL.md itself is gitignored.
+# SOUL.md is re-copied above on every boot, so this never stacks duplicates.
+# Opt out of the plain-words rule with HERMES_PLAIN_WORDS=0.
+for fragment in /opt/hermes-mentor/soul/*.md; do
+  [ -f "$fragment" ] || continue
+  if [ "$(basename "$fragment")" = "plain-words.md" ] && [ "${HERMES_PLAIN_WORDS:-1}" = "0" ]; then
+    continue
+  fi
+  printf '\n\n' >> "$HERMES_HOME/SOUL.md"
+  cat "$fragment" >> "$HERMES_HOME/SOUL.md"
+done
 chown hermes:hermes "$HERMES_HOME/config.yaml" "$HERMES_HOME/SOUL.md"
 chmod 640 "$HERMES_HOME/config.yaml"
 
