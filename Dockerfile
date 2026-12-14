@@ -7,6 +7,8 @@ COPY SOUL.md /opt/hermes-mentor/SOUL.md
 COPY MEMORY.md /opt/hermes-mentor/MEMORY.md
 COPY scripts/storage-cleanup.sh /opt/hermes-mentor/scripts/storage-cleanup.sh
 COPY --chmod=0755 scripts/start.sh /opt/hermes-mentor/start.sh
+# Runs the Railway CLI with the token the boot hook wrote (optional, see README).
+COPY --chmod=0755 scripts/railway-agent /usr/local/bin/railway-agent
 
 # Runs after the official 01-hermes-setup/02-reconcile-profiles hooks, inside
 # the same s6-overlay cont-init.d chain: config/identity seeding + cron jobs.

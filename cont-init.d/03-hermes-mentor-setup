@@ -203,6 +203,35 @@ if [ -n "${GITHUB_TOKEN:-}" ]; then
 fi
 [ -f "$GITCONFIG" ] && chown hermes:hermes "$GITCONFIG"
 
+# --- Optional: Railway access for the agent (monitor and deploy other Railway projects) ---
+# Same pattern as the GitHub credentials above, and for the same reason: bake the value into a
+# file now, while root still has it. The agent's tool processes do not inherit secret-looking
+# variables, so `railway-agent` (scripts/railway-agent) reads this file.
+#   AGENT_RAILWAY_TOKEN      a Railway PROJECT token: one environment of one project. Preferred.
+#   AGENT_RAILWAY_API_TOKEN  an account or workspace token: every project in it, including the one
+#                            this agent runs in. Only set it when a project token is not enough.
+# Both unset -> the file is removed, so unsetting the variable takes the access away at the next boot.
+RAILWAY_AGENT_ENV="$GIT_HOME/.railway/agent.env"
+if [ -n "${AGENT_RAILWAY_TOKEN:-}" ] || [ -n "${AGENT_RAILWAY_API_TOKEN:-}" ]; then
+  mkdir -p "$GIT_HOME/.railway"
+  (
+    umask 077
+    : > "$RAILWAY_AGENT_ENV.tmp"
+    if [ -n "${AGENT_RAILWAY_TOKEN:-}" ]; then
+      printf 'RAILWAY_TOKEN=%s\n' "$AGENT_RAILWAY_TOKEN" >> "$RAILWAY_AGENT_ENV.tmp"
+    fi
+    if [ -n "${AGENT_RAILWAY_API_TOKEN:-}" ]; then
+      printf 'RAILWAY_API_TOKEN=%s\n' "$AGENT_RAILWAY_API_TOKEN" >> "$RAILWAY_AGENT_ENV.tmp"
+    fi
+  )
+  mv "$RAILWAY_AGENT_ENV.tmp" "$RAILWAY_AGENT_ENV"
+  chmod 600 "$RAILWAY_AGENT_ENV"
+  chown hermes:hermes "$GIT_HOME/.railway" "$RAILWAY_AGENT_ENV"
+  echo "[hermes-mentor] Railway token written to $RAILWAY_AGENT_ENV (use: railway-agent)"
+else
+  rm -f "$RAILWAY_AGENT_ENV" "$RAILWAY_AGENT_ENV.tmp"
+fi
+
 # --- Optional: Hermes web dashboard (sessions, logs, analytics, cron, config) ---
 # The base image already supervises the dashboard under s6 (docker/s6-rc.d/dashboard):
 # it runs `hermes dashboard --host 0.0.0.0 --port ${HERMES_DASHBOARD_PORT:-9119}` in the

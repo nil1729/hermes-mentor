@@ -1,0 +1,45 @@
+#!/bin/sh
+# railway-agent: run the Railway CLI with the token the boot hook wrote for the agent.
+#
+#   railway-agent status
+#   railway-agent logs --service lumiq
+#   railway-agent redeploy --service lumiq
+#
+# The hook (cont-init.d/03-hermes-mentor-setup) writes the token to a file, because the agent's tool
+# processes do not inherit secret-looking Railway variables. This script reads that file, removes
+# the RAILWAY_* variables of the Hermes service itself, and runs the CLI. Without the removal the
+# CLI could take this container's own project and service as its target.
+set -eu
+
+HERMES_HOME="${HERMES_HOME:-/opt/data}"
+env_file="${RAILWAY_AGENT_ENV_FILE:-$HERMES_HOME/home/.railway/agent.env}"
+
+if [ ! -r "$env_file" ]; then
+    echo "railway-agent: no token. Set AGENT_RAILWAY_TOKEN (a Railway project token) as a variable on the Hermes service in Railway, then restart the service." >&2
+    exit 1
+fi
+
+cli="${RAILWAY_AGENT_CLI:-}"
+if [ -z "$cli" ]; then
+    if command -v railway >/dev/null 2>&1; then
+        cli=railway
+    elif [ -x "$HERMES_HOME/home/.npm-global/bin/railway" ]; then
+        cli="$HERMES_HOME/home/.npm-global/bin/railway"
+    else
+        echo "railway-agent: the Railway CLI is not installed. Run: npm install -g @railway/cli --allow-scripts=@railway/cli" >&2
+        exit 1
+    fi
+fi
+
+for name in $(env | sed -n 's/^\(RAILWAY_[A-Za-z0-9_]*\)=.*/\1/p'); do
+    unset "$name"
+done
+
+# NAME=value lines. Only the two names the CLI reads for tokens are accepted.
+while IFS='=' read -r name value; do
+    case "$name" in
+        RAILWAY_TOKEN | RAILWAY_API_TOKEN) export "$name=$value" ;;
+    esac
+done < "$env_file"
+
+exec "$cli" "$@"
