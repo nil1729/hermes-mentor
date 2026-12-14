@@ -196,6 +196,7 @@ hermes-mentor/
 ├── SOUL.md.example         # Template: agent identity and mentorship style
 ├── MEMORY.md.example       # Template: persistent context seed
 ├── .env.example            # Template: credentials
+├── scripts/railway-agent   # Runs the Railway CLI with the agent's token (optional)
 ├── docker-compose.yml      # Local testing
 ├── .gitignore              # Blocks all personal/secret files
 │
@@ -287,6 +288,32 @@ mcp_servers:
 ```
 
 Tools show up as `mcp_notion_*`. Check `railway service logs` for `Notion MCP server added to config.yaml`.
+
+### Railway access for the agent (optional)
+
+Lets the agent look at and deploy a **different** Railway project from chat, the same way `GITHUB_TOKEN` lets it use GitHub: logs, status, redeploys, `railway up`, `railway config plan` and `apply`.
+
+1. In the other project, open the project settings, **Tokens**, and create a **project token** for the environment the agent may touch. A project token is scoped to one environment of one project. It cannot see this agent's own project.
+2. Set it as a variable on this service (never in chat) and restart, because the hook only runs at container start:
+
+```bash
+railway variable set AGENT_RAILWAY_TOKEN="<project token>"
+railway service restart
+```
+
+On boot the hook writes `~/.railway/agent.env` (mode 600). The agent runs the CLI through `railway-agent`, which reads that file, drops this service's own `RAILWAY_*` variables, and runs `railway`:
+
+```bash
+railway-agent status
+railway-agent logs --service lumiq
+railway-agent redeploy --service lumiq
+```
+
+To take the access away, delete the variable and restart: the hook removes the file when neither variable is set.
+
+`AGENT_RAILWAY_API_TOKEN` (an account or workspace token) also works, and reaches every project in the account, including this one. Use it only when a project token cannot do the job.
+
+The CLI itself is not part of the image. If `railway-agent` says it is missing, run `npm install -g @railway/cli --allow-scripts=@railway/cli` once: newer npm blocks the install script that downloads the binary unless you allow it.
 
 ### Bifrost LLM gateway (optional, extra provider)
 
