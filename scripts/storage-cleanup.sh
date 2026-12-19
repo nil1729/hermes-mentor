@@ -1,13 +1,13 @@
 #!/bin/bash
 # Storage watchdog for the $HERMES_HOME volume (/opt/data in production).
 #
-# Two tiers, run hourly by the `storage-watchdog` cron job (no_agent):
-#   >= CACHE_THRESHOLD (70%): clear package-manager caches + orphaned scratch.
-#                             These refill by ~1GB per heavy `uv`/`npm` install,
-#                             so they are what pushes the volume to 95%+.
-#   >= THRESHOLD (80%) after the cache sweep: also remove repo node_modules/.venv,
-#                             old session files (project dependency trees are
-#                             never touched unless caches were not enough).
+# Two tiers, run once a day by the `storage-watchdog` cron job (no_agent):
+#   >= THRESHOLD (85%): clear package-manager caches + orphaned scratch.
+#                       These refill by ~1GB per heavy `uv`/`npm` install, so they
+#                       are what pushes the volume to 95%+.
+#   still >= THRESHOLD after the cache sweep: also remove repo node_modules/.venv,
+#                       old session files (project dependency trees are never
+#                       touched unless caches were not enough).
 #
 # Silent when healthy or when a sweep freed < MIN_REPORT_MB.
 #
@@ -18,8 +18,7 @@
 # restart: change it in the hermes-mentor repo.
 
 MOUNT="${HERMES_HOME:-/opt/data}"
-CACHE_THRESHOLD=70
-THRESHOLD=80
+THRESHOLD=85
 MIN_REPORT_MB=50
 
 pct()  { df "$MOUNT" | awk 'NR==2 {gsub(/%/,""); print $5}'; }
@@ -28,7 +27,7 @@ used() { df -k "$MOUNT" | awk 'NR==2 {print $3}'; }
 usage=$(pct)
 used_before=$(used)
 
-if [ "$usage" -lt "$CACHE_THRESHOLD" ]; then
+if [ "$usage" -lt "$THRESHOLD" ]; then
   exit 0
 fi
 
