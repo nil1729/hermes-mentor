@@ -120,9 +120,13 @@ worktree instead:
 
 ```bash
 # From the repository you want to test
-/opt/data/home/hermes-mentor/scripts/ephemeral-test -- uv run pytest
-/opt/data/home/hermes-mentor/scripts/ephemeral-test -- pnpm test
+ephemeral-test -- uv run pytest
+ephemeral-test -- pnpm test
 ```
+
+The deployed image installs the command as `/usr/local/bin/ephemeral-test`.
+Before rebuilding the image, use `scripts/ephemeral-test` from the
+`hermes-mentor` checkout, or use that script's full path.
 
 The wrapper:
 
@@ -138,7 +142,7 @@ Your source worktree is not changed. Git metadata and ignored files, including
 the disposable worktree as part of the test command, for example:
 
 ```bash
-/opt/data/home/hermes-mentor/scripts/ephemeral-test -- \
+ephemeral-test -- \
   sh -c 'uv sync --frozen && uv run pytest'
 ```
 

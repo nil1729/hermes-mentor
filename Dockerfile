@@ -9,6 +9,8 @@ COPY scripts/storage-cleanup.sh /opt/hermes-mentor/scripts/storage-cleanup.sh
 COPY --chmod=0755 scripts/start.sh /opt/hermes-mentor/start.sh
 # Runs the Railway CLI with the token the boot hook wrote (optional, see README).
 COPY --chmod=0755 scripts/railway-agent /usr/local/bin/railway-agent
+# Runs tests in a disposable worktree under /tmp, away from the small volume.
+COPY --chmod=0755 scripts/ephemeral-test /usr/local/bin/ephemeral-test
 
 # Runs after the official 01-hermes-setup/02-reconcile-profiles hooks, inside
 # the same s6-overlay cont-init.d chain: config/identity seeding + cron jobs.
