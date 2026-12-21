@@ -1,0 +1,104 @@
+#!/bin/bash
+# Run a command against a disposable copy of the current Git worktree.
+# Source files stay unchanged; test files and package caches stay off /opt/data.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: ephemeral-test [--keep] [--root DIR] -- COMMAND [ARG...]
+
+Run COMMAND in a temporary copy of the current Git worktree.
+
+  --keep       Keep the temporary run directory for debugging.
+  --root DIR   Parent for temporary runs. Default: EPHEMERAL_TEST_ROOT or
+               /tmp/hermes-e2e.
+
+Tracked files and untracked, non-ignored files are copied. Git metadata and
+ignored files (.env, node_modules, .venv, etc.) are not copied.
+EOF
+}
+
+KEEP=0
+ROOT="${EPHEMERAL_TEST_ROOT:-/tmp/hermes-e2e}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --keep)
+      KEEP=1
+      shift
+      ;;
+    --root)
+      [ "$#" -ge 2 ] || { echo "--root needs a directory" >&2; exit 2; }
+      ROOT=$2
+      shift 2
+      ;;
+    --help|-h)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+[ "$#" -gt 0 ] || { usage >&2; exit 2; }
+[ "$ROOT" != "/" ] || { echo "Refusing to use / as the temporary root" >&2; exit 2; }
+
+SOURCE_ROOT=$(git rev-parse --show-toplevel)
+case "$PWD" in
+  "$SOURCE_ROOT") REL_DIR="." ;;
+  "$SOURCE_ROOT"/*) REL_DIR=${PWD#"$SOURCE_ROOT"/} ;;
+  *) echo "Current directory is outside the Git worktree" >&2; exit 1 ;;
+esac
+
+mkdir -p "$ROOT"
+RUN_DIR=$(mktemp -d "$ROOT/run.XXXXXXXX")
+WORKSPACE="$RUN_DIR/worktree"
+mkdir -p "$WORKSPACE" "$RUN_DIR/tmp" "$RUN_DIR/cache" "$RUN_DIR/pnpm-home"
+
+cleanup() {
+  status=$?
+  trap - EXIT
+  if [ "$KEEP" -eq 1 ]; then
+    echo "[ephemeral-test] kept: $RUN_DIR"
+  else
+    case "$RUN_DIR" in
+      "$ROOT"/run.*) rm -rf "$RUN_DIR" ;;
+      *) echo "Refusing to remove unexpected path: $RUN_DIR" >&2 ;;
+    esac
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+
+# Copy the working tree, including untracked source files but excluding ignored
+# files. This preserves local changes without copying dependency directories or
+# secret files normally excluded by .gitignore.
+(
+  cd "$SOURCE_ROOT"
+  git ls-files -co --exclude-standard -z | tar --null -T - -cf -
+) | tar -xf - -C "$WORKSPACE"
+
+export TMPDIR="$RUN_DIR/tmp"
+export TMP="$TMPDIR"
+export TEMP="$TMPDIR"
+export XDG_CACHE_HOME="$RUN_DIR/cache/xdg"
+export UV_CACHE_DIR="$RUN_DIR/cache/uv"
+export PIP_CACHE_DIR="$RUN_DIR/cache/pip"
+export npm_config_cache="$RUN_DIR/cache/npm"
+export NPM_CONFIG_CACHE="$npm_config_cache"
+export npm_config_store_dir="$RUN_DIR/cache/pnpm-store"
+export PNPM_HOME="$RUN_DIR/pnpm-home"
+export PLAYWRIGHT_BROWSERS_PATH="$RUN_DIR/cache/playwright"
+export NODE_COMPILE_CACHE="$RUN_DIR/cache/node-compile"
+export HERMES_TEST_WORKSPACE="$WORKSPACE"
+
+cd "$WORKSPACE/$REL_DIR"
+echo "[ephemeral-test] workspace: $WORKSPACE"
+echo "[ephemeral-test] temporary files and caches: $RUN_DIR"
+"$@"

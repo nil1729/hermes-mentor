@@ -111,6 +111,49 @@ docker compose up --build
 
 Message your bot on Telegram. If it responds, you're good.
 
+### Run tests without filling `/opt/data`
+
+Hermes sets `TMPDIR` to `/opt/data/cache/scratch`, so test databases, browser
+downloads, and package caches can fill the small Railway volume. Use
+`scripts/ephemeral-test` to run a test command in a disposable copy of any Git
+worktree instead:
+
+```bash
+# From the repository you want to test
+ephemeral-test -- uv run pytest
+ephemeral-test -- pnpm test
+```
+
+The deployed image installs the command as `/usr/local/bin/ephemeral-test`.
+Before rebuilding the image, use `scripts/ephemeral-test` from the
+`hermes-mentor` checkout, or use that script's full path.
+
+The wrapper:
+
+- Copies tracked files and untracked, non-ignored source files into
+  `/tmp/hermes-e2e`.
+- Puts temporary files and uv, pip, npm, pnpm, Playwright, and Node compile
+  caches in the same temporary run directory.
+- Runs the command and returns its exit status.
+- Deletes the run directory whether the command passes or fails.
+
+Your source worktree is not changed. Git metadata and ignored files, including
+`.env`, `node_modules`, and `.venv`, are not copied. Install dependencies inside
+the disposable worktree as part of the test command, for example:
+
+```bash
+ephemeral-test -- \
+  sh -c 'uv sync --frozen && uv run pytest'
+```
+
+Pass test credentials through the command's environment explicitly; do not make
+them tracked source files. The copied worktree has no `.git` directory, so tests
+that call Git need a different setup.
+
+Use `--keep` to retain the directory for debugging. The wrapper prints its path.
+Use `--root DIR` or `EPHEMERAL_TEST_ROOT` to choose another temporary parent.
+Everything there is disposable and can disappear when the container restarts.
+
 ### 4. Deploy to Railway
 
 ```bash
@@ -197,6 +240,7 @@ hermes-mentor/
 ├── MEMORY.md.example       # Template: persistent context seed
 ├── .env.example            # Template: credentials
 ├── scripts/railway-agent   # Runs the Railway CLI with the agent's token (optional)
+├── scripts/ephemeral-test  # Runs tests in a disposable worktree under /tmp
 ├── docker-compose.yml      # Local testing
 ├── .gitignore              # Blocks all personal/secret files
 │
