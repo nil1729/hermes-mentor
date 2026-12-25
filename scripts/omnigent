@@ -16,12 +16,13 @@ from typing import Any
 
 BASE_URL = os.environ.get("OMNIGENT_BASE_URL", "http://omnigent.railway.internal:8080").rstrip("/")
 PUBLIC_URL = os.environ.get("OMNIGENT_PUBLIC_URL", BASE_URL).rstrip("/")
-CLIENT_ID = os.environ.get("OMNIGENT_CLIENT_ID", "")
-CLIENT_SECRET = os.environ.get("OMNIGENT_CLIENT_SECRET", "")
+USERNAME = os.environ.get("OMNIGENT_USERNAME", "")
+PASSWORD = os.environ.get("OMNIGENT_PASSWORD", "")
 TOKEN_CACHE = Path(
-    os.environ.get("OMNIGENT_TOKEN_CACHE", "/opt/data/cache/omnigent-machine-token.json")
+    os.environ.get("OMNIGENT_TOKEN_CACHE", "/opt/data/cache/omnigent-user-token.json")
 )
 TIMEOUT = float(os.environ.get("OMNIGENT_HTTP_TIMEOUT", "30"))
+USER_AGENT = os.environ.get("OMNIGENT_USER_AGENT", "omnigent/0.27.0")
 _access_token: str | None = None
 
 
@@ -33,8 +34,8 @@ class ApiError(Exception):
 
 
 def _redact(text: str) -> str:
-    if CLIENT_SECRET:
-        text = text.replace(CLIENT_SECRET, "[redacted]")
+    if PASSWORD:
+        text = text.replace(PASSWORD, "[redacted]")
     if _access_token:
         text = text.replace(_access_token, "[redacted]")
     return text
@@ -69,23 +70,17 @@ def _error_from_response(error: urllib.error.HTTPError) -> ApiError:
 
 def _mint_token() -> str:
     global _access_token
-    if not CLIENT_ID or not CLIENT_SECRET:
+    if not USERNAME or not PASSWORD:
         raise ApiError(
             0,
-            "OMNIGENT_CLIENT_ID and OMNIGENT_CLIENT_SECRET must be set in the environment",
+            "OMNIGENT_USERNAME and OMNIGENT_PASSWORD must be set in the environment",
         )
-    payload = urllib.parse.urlencode(
-        {
-            "grant_type": "client_credentials",
-            "client_id": CLIENT_ID,
-            "client_secret": CLIENT_SECRET,
-        }
-    ).encode()
+    payload = json.dumps({"username": USERNAME, "password": PASSWORD}).encode()
     request = urllib.request.Request(
-        f"{BASE_URL}/oauth/token",
+        f"{BASE_URL}/auth/login",
         data=payload,
         method="POST",
-        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+        headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": USER_AGENT},
     )
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
@@ -94,10 +89,10 @@ def _mint_token() -> str:
         raise _error_from_response(error) from error
     except urllib.error.URLError as error:
         raise ApiError(0, f"Cannot reach Omnigent: {_redact(str(error.reason))}") from error
-    token = body.get("access_token")
+    token = body.get("token") or body.get("access_token")
     if not token:
-        raise ApiError(0, "Omnigent token response did not contain access_token")
-    expires_in = int(body.get("expires_in", 3600))
+        raise ApiError(0, "Omnigent login response did not contain a token")
+    expires_in = int(body.get("expires_in", 28800))
     expires_at = time.time() + expires_in
     try:
         TOKEN_CACHE.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -130,7 +125,7 @@ def _token(force_refresh: bool = False) -> str:
 
 def _api(method: str, path: str, body: Any = None, retry_on_401: bool = True) -> Any:
     payload = None if body is None else json.dumps(body).encode()
-    headers = {"Accept": "application/json", "Authorization": f"Bearer {_token()}"}
+    headers = {"Accept": "application/json", "Authorization": f"Bearer {_token()}", "User-Agent": USER_AGENT}
     if payload is not None:
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(
