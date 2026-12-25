@@ -197,11 +197,7 @@ def main() -> int:
     get_parser.add_argument("session_id")
 
     create_parser = sessions.add_parser("create")
-    create_parser.add_argument(
-        "--agent",
-        default=os.environ.get("OMNIGENT_AGENT_ID"),
-        help="Agent ID (defaults to OMNIGENT_AGENT_ID)",
-    )
+    create_parser.add_argument("--agent", required=True, help="Agent ID")
     create_parser.add_argument("--host", required=True, help="Connected host ID")
     create_parser.add_argument("--workspace", required=True, help="Absolute workspace path on the host")
     create_parser.add_argument("--title", required=True)
@@ -238,8 +234,6 @@ def main() -> int:
         _print(_session_summary(_api("GET", f"/v1/sessions/{session_id}")))
         return 0
     if args.action == "create":
-        if not args.agent:
-            raise ApiError(0, "Pass --agent or set OMNIGENT_AGENT_ID")
         payload = {
             "agent_id": args.agent,
             "host_id": args.host,
