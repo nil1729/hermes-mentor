@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Small Omnigent API client for Hermes, using only Python's standard library."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+BASE_URL = os.environ.get("OMNIGENT_BASE_URL", "http://omnigent.railway.internal:8080").rstrip("/")
+PUBLIC_URL = os.environ.get("OMNIGENT_PUBLIC_URL", BASE_URL).rstrip("/")
+CLIENT_ID = os.environ.get("OMNIGENT_CLIENT_ID", "")
+CLIENT_SECRET = os.environ.get("OMNIGENT_CLIENT_SECRET", "")
+TOKEN_CACHE = Path(
+    os.environ.get("OMNIGENT_TOKEN_CACHE", "/opt/data/cache/omnigent-machine-token.json")
+)
+TIMEOUT = float(os.environ.get("OMNIGENT_HTTP_TIMEOUT", "30"))
+_access_token: str | None = None
+
+
+class ApiError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def _redact(text: str) -> str:
+    if CLIENT_SECRET:
+        text = text.replace(CLIENT_SECRET, "[redacted]")
+    if _access_token:
+        text = text.replace(_access_token, "[redacted]")
+    return text
+
+
+def _read_json(response) -> Any:
+    raw = response.read().decode("utf-8", "replace")
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return {"raw": raw[:2000]}
+
+
+def _error_from_response(error: urllib.error.HTTPError) -> ApiError:
+    raw = error.read().decode("utf-8", "replace")
+    try:
+        body = json.loads(raw)
+    except json.JSONDecodeError:
+        body = raw
+    if isinstance(body, dict):
+        error_value = body.get("error", body.get("detail", body.get("message", body)))
+        if isinstance(error_value, dict):
+            message = error_value.get("message") or error_value.get("detail") or str(error_value)
+        else:
+            message = str(error_value)
+    else:
+        message = str(body)
+    return ApiError(error.code, _redact(message[:2000]))
+
+
+def _mint_token() -> str:
+    global _access_token
+    if not CLIENT_ID or not CLIENT_SECRET:
+        raise ApiError(
+            0,
+            "OMNIGENT_CLIENT_ID and OMNIGENT_CLIENT_SECRET must be set in the environment",
+        )
+    payload = urllib.parse.urlencode(
+        {
+            "grant_type": "client_credentials",
+            "client_id": CLIENT_ID,
+            "client_secret": CLIENT_SECRET,
+        }
+    ).encode()
+    request = urllib.request.Request(
+        f"{BASE_URL}/oauth/token",
+        data=payload,
+        method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            body = _read_json(response)
+    except urllib.error.HTTPError as error:
+        raise _error_from_response(error) from error
+    except urllib.error.URLError as error:
+        raise ApiError(0, f"Cannot reach Omnigent: {_redact(str(error.reason))}") from error
+    token = body.get("access_token")
+    if not token:
+        raise ApiError(0, "Omnigent token response did not contain access_token")
+    expires_in = int(body.get("expires_in", 3600))
+    expires_at = time.time() + expires_in
+    try:
+        TOKEN_CACHE.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        temporary = TOKEN_CACHE.with_suffix(".tmp")
+        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
+            json.dump({"access_token": token, "expires_at": expires_at}, handle)
+        os.replace(temporary, TOKEN_CACHE)
+        TOKEN_CACHE.chmod(0o600)
+    except OSError:
+        # A read-only deployment can still use the in-memory token for this invocation.
+        pass
+    _access_token = token
+    return token
+
+
+def _token(force_refresh: bool = False) -> str:
+    global _access_token
+    if not force_refresh:
+        if _access_token:
+            return _access_token
+        try:
+            cached = json.loads(TOKEN_CACHE.read_text())
+            if cached.get("access_token") and float(cached.get("expires_at", 0)) > time.time() + 60:
+                _access_token = cached["access_token"]
+                return _access_token
+        except (OSError, ValueError, TypeError):
+            pass
+    return _mint_token()
+
+
+def _api(method: str, path: str, body: Any = None, retry_on_401: bool = True) -> Any:
+    payload = None if body is None else json.dumps(body).encode()
+    headers = {"Accept": "application/json", "Authorization": f"Bearer {_token()}"}
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(
+        f"{BASE_URL}{path}", data=payload, method=method, headers=headers
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            return _read_json(response)
+    except urllib.error.HTTPError as error:
+        if error.code == 401 and retry_on_401:
+            _token(force_refresh=True)
+            return _api(method, path, body, retry_on_401=False)
+        raise _error_from_response(error) from error
+    except urllib.error.URLError as error:
+        raise ApiError(0, f"Cannot reach Omnigent: {_redact(str(error.reason))}") from error
+
+
+def _print(value: Any) -> None:
+    print(json.dumps(value, indent=2, ensure_ascii=False))
+
+
+def _session_url(session_id: str) -> str:
+    return f"{PUBLIC_URL}/c/{session_id}"
+
+
+def _session_summary(session: dict[str, Any]) -> dict[str, Any]:
+    session_id = session.get("id") or session.get("session_id")
+    result = {}
+    for key in (
+        "id",
+        "session_id",
+        "title",
+        "status",
+        "runner_online",
+        "host_id",
+        "workspace",
+        "agent_id",
+        "created_at",
+        "updated_at",
+        "archived",
+    ):
+        if key in session:
+            result[key] = session[key]
+    if session_id:
+        result["url"] = _session_url(session_id)
+    return result
+
+
+def _message_payload(prompt: str) -> dict[str, Any]:
+    return {
+        "type": "message",
+        "data": {"role": "user", "content": [{"type": "input_text", "text": prompt}]},
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="omnigent", description="Hermes client for Omnigent")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("hosts", help="List connected hosts")
+    commands.add_parser("agents", help="List available agents")
+    sessions = commands.add_parser("sessions", help="Create and manage sessions").add_subparsers(
+        dest="action", required=True
+    )
+
+    list_parser = sessions.add_parser("list")
+    list_parser.add_argument("--limit", type=int, default=20)
+
+    get_parser = sessions.add_parser("get")
+    get_parser.add_argument("session_id")
+
+    create_parser = sessions.add_parser("create")
+    create_parser.add_argument("--agent", required=True, help="Agent ID")
+    create_parser.add_argument("--host", required=True, help="Connected host ID")
+    create_parser.add_argument("--workspace", required=True, help="Absolute workspace path on the host")
+    create_parser.add_argument("--title", required=True)
+    create_parser.add_argument("--prompt", required=True)
+    create_parser.add_argument("--model")
+
+    message_parser = sessions.add_parser("message")
+    message_parser.add_argument("session_id")
+    message_parser.add_argument("--prompt", required=True)
+
+    items_parser = sessions.add_parser("items")
+    items_parser.add_argument("session_id")
+    items_parser.add_argument("--limit", type=int, default=50)
+
+    interrupt_parser = sessions.add_parser("interrupt")
+    interrupt_parser.add_argument("session_id")
+
+    args = parser.parse_args()
+
+    if args.command == "hosts":
+        _print(_api("GET", "/v1/hosts"))
+        return 0
+    if args.command == "agents":
+        _print(_api("GET", "/v1/agents"))
+        return 0
+
+    if args.action == "list":
+        body = _api("GET", f"/v1/sessions?limit={args.limit}&sort_by=updated_at")
+        rows = body.get("data", body.get("sessions", [])) if isinstance(body, dict) else body
+        _print([_session_summary(session) for session in rows])
+        return 0
+    if args.action == "get":
+        session_id = urllib.parse.quote(args.session_id, safe="")
+        _print(_session_summary(_api("GET", f"/v1/sessions/{session_id}")))
+        return 0
+    if args.action == "create":
+        payload = {
+            "agent_id": args.agent,
+            "host_id": args.host,
+            "workspace": args.workspace,
+            "title": args.title,
+        }
+        if args.model:
+            payload["model_override"] = args.model
+        created = _api("POST", "/v1/sessions", payload)
+        session_id = created.get("id") or created.get("session_id")
+        if not session_id:
+            raise ApiError(0, f"Create-session response contained no session ID: {created}")
+        quoted_id = urllib.parse.quote(session_id, safe="")
+        message = _api("POST", f"/v1/sessions/{quoted_id}/events", _message_payload(args.prompt))
+        _print({"session_id": session_id, "url": _session_url(session_id), "created": created, "message": message})
+        return 0
+    if args.action == "message":
+        session_id = urllib.parse.quote(args.session_id, safe="")
+        result = _api("POST", f"/v1/sessions/{session_id}/events", _message_payload(args.prompt))
+        _print({"session_id": args.session_id, "url": _session_url(args.session_id), "result": result})
+        return 0
+    if args.action == "items":
+        session_id = urllib.parse.quote(args.session_id, safe="")
+        _print(_api("GET", f"/v1/sessions/{session_id}/items?limit={args.limit}"))
+        return 0
+    if args.action == "interrupt":
+        session_id = urllib.parse.quote(args.session_id, safe="")
+        result = _api("POST", f"/v1/sessions/{session_id}/events", {"type": "interrupt"})
+        _print({"session_id": args.session_id, "url": _session_url(args.session_id), "result": result})
+        return 0
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except ApiError as error:
+        print(json.dumps({"error": error.message, "status": error.status}, ensure_ascii=False), file=sys.stderr)
+        sys.exit(1)
