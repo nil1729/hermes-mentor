@@ -46,6 +46,20 @@ flowchart TB
   MEM -.->|context| LLM
 ```
 
+## Optional Omnigent control plane
+
+Add [Omnigent](https://omnigent.ai/) alongside Hermes when you need a web UI, agent session history, workflows, and scheduled automations. The Railway service is only the coordinator: a separate connected host runs coding agents, tests, project credentials, and browsers.
+
+### Railway setup
+
+1. Add PostgreSQL and a new service using a pinned `ghcr.io/omnigent-ai/omnigent-server` release.
+2. Mount a volume at `/data` and configure the service using [`omnigent.env.example`](omnigent.env.example).
+3. Set `DATABASE_URL` manually; adding PostgreSQL does not wire it automatically.
+4. Add the `/health` health check and generate an authenticated public domain for the UI and remote hosts. Keep PostgreSQL private.
+5. Pre-seed a one-time admin password, deploy, and verify the health check and login.
+
+Railway services can reach Omnigent over its private endpoint. External hosts connect outward with HTTPS/WebSocket, so no inbound worker ports are needed. Hermes integration is not configured by this documentation-only change.
+
 ## Prerequisites
 
 - [Railway](https://railway.com) account (free tier works for testing)
