@@ -15,14 +15,17 @@ from pathlib import Path
 from typing import Any
 
 BASE_URL = os.environ.get("OMNIGENT_BASE_URL", "http://omnigent.railway.internal:8080").rstrip("/")
-# Prefer the explicit public URL, then Railway's own public service URL variables.
-# The fallback keeps returned session links public even in restricted runner environments.
-PUBLIC_URL = (
+# Prefer the explicit public URL, then Railway's Omnigent-specific service URL.
+# RAILWAY_STATIC_URL belongs to Hermes itself and must not be used here.
+_public_url_value = (
     os.environ.get("OMNIGENT_PUBLIC_URL")
     or os.environ.get("RAILWAY_SERVICE_OMNIGENT_URL")
-    or os.environ.get("RAILWAY_STATIC_URL")
     or BASE_URL
-).rstrip("/")
+)
+# Railway's service URL variables contain a hostname without a scheme.
+if not _public_url_value.startswith(("http://", "https://")):
+    _public_url_value = f"https://{_public_url_value}"
+PUBLIC_URL = _public_url_value.rstrip("/")
 USERNAME = os.environ.get("OMNIGENT_USERNAME", "")
 PASSWORD = os.environ.get("OMNIGENT_PASSWORD", "")
 TOKEN_CACHE = Path(
