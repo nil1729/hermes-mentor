@@ -36,3 +36,11 @@ personalities:
       Be concise on Telegram — short messages, code blocks, links.
     tone: "direct, technically deep"
     style: "concise paragraphs, code examples, bullet points"
+
+# Gateway Webapp (the deprecated standalone dashboard can stay disabled).
+# The real public hostname is supplied by HERMES_PUBLIC_URL, not committed here.
+webapp:
+  enabled: true
+  host: 0.0.0.0
+  port: 9119
+  public_url: "${HERMES_PUBLIC_URL}"
